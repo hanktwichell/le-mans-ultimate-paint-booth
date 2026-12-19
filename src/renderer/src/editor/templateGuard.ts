@@ -1,3 +1,4 @@
+import { gradientKey } from '../doc/gradientFill'
 import type { LiveryDocument } from '../doc/document'
 import type { GroupLayer, Layer } from '../doc/types'
 import { createCanvas, ctx2d } from '../doc/document'
@@ -86,7 +87,7 @@ function layerHash(l: Layer, h: number, oldMasks = false): number {
       for (const c of l.children) h = layerHash(c, h, oldMasks)
       return h
     case 'fill':
-      return hashString(h, `${l.color.r},${l.color.g},${l.color.b}`)
+      return hashString(h, `${l.color.r},${l.color.g},${l.color.b}${l.gradient ? '|' + gradientKey(l.gradient) : ''}`)
     case 'adjustment':
       return hashString(h, JSON.stringify(l.adjustment))
   }

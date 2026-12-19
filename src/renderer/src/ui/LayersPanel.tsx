@@ -16,6 +16,9 @@ import { NumField } from './Toolbars'
 import { Icons } from './icons'
 import { useEditor } from './useEditor'
 import { openLayerStyle, toggleEffects } from '../editor/layerStyle'
+import { fillStyleOf } from '../doc/compositor'
+import { GRADIENT_STYLES } from '../doc/gradientFill'
+import { GradientChip } from './GradientEditor'
 
 const T = 64
 
@@ -60,13 +63,17 @@ function Thumb({ layer, mask, target, onClick }: { layer: Layer; mask?: boolean;
     } else if (layer.kind === 'pixel') {
       if (layer.canvas.width > 1 || layer.canvas.height > 1) g.drawImage(layer.canvas, ox + layer.x * k, oy + layer.y * k, layer.canvas.width * k, layer.canvas.height * k)
     } else if (layer.kind === 'fill') {
-      g.fillStyle = `rgb(${layer.color.r},${layer.color.g},${layer.color.b})`
-      g.fillRect(ox, oy, doc.width * k, doc.height * k)
+      g.save()
+      g.translate(ox, oy)
+      g.scale(k, k)
+      g.fillStyle = fillStyleOf(g, layer, 0, 0)
+      g.fillRect(0, 0, doc.width, doc.height)
+      g.restore()
     }
   }, [rev, layer, mask, m, m?.canvas])
   const icon = !mask && (layer.kind === 'group' ? Icons.folder : layer.kind === 'adjustment' ? Icons.adjust : null)
   return (
-    <div className={`thumb${target ? ' target' : ''}`} onMouseDown={(e) => e.stopPropagation()} onClick={onClick} title={mask ? 'Layer mask: click to paint on it' : 'Layer pixels'}>
+    <div className={`thumb${target ? ' target' : ''}`} data-mask={mask ? '1' : undefined} onMouseDown={(e) => e.stopPropagation()} onClick={onClick} title={mask ? 'Layer mask: click to paint on it' : 'Layer pixels'}>
       {icon || <canvas ref={ref} width={T} height={T} />}
     </div>
   )
@@ -103,8 +110,10 @@ function LayerRow({ layer, depth, drop, setDrop }: { layer: Layer; depth: number
         if (id) editor.moveLayer(id, layer.id, where)
       }}
       onMouseDown={() => editor.selectLayer(layer.id, active && editor.editMask)}
-      onDoubleClick={() => {
-        // As in Photoshop: double-click the name to rename, anywhere else on the row for Layer Style.
+      onDoubleClick={(e) => {
+        // As in Photoshop: a fill layer's thumbnail opens its gradient, the name renames, anywhere else is Layer Style.
+        const thumb = (e.target as HTMLElement).closest('.thumb') as HTMLElement | null
+        if (thumb && !thumb.dataset.mask && layer.kind === 'fill' && !layer.role && !editor.doc?.isInRegion(layer)) return editor.openGradientEditor(layer.id)
         if (layer.kind === 'pixel' || layer.kind === 'fill') openLayerStyle(editor, 'blending', layer.id)
         else setEditing(true)
       }}
@@ -267,6 +276,26 @@ function LayerProperties() {
   const a = editor.activeLayer
   if (!a) return null
   if (a.kind === 'adjustment') return <AdjustmentProps layer={a} />
+  if (a.kind === 'fill' && a.gradient) {
+    const gr = a.gradient
+    return (
+      <div className="layer-props">
+        <span className="muted">Gradient</span>
+        <GradientChip
+          wide
+          stops={gr.stops}
+          title={`${GRADIENT_STYLES.find((x) => x.id === gr.style)?.label}, ${gr.stops.length} stops. Click to edit (or double-click the layer thumbnail).`}
+          onClick={() => editor.openGradientEditor(a.id)}
+        />
+        <button className="ghost" onClick={() => editor.openGradientEditor(a.id)} title="Change the colors, stops, style, angle and length">
+          Edit
+        </button>
+        <button className="ghost" onClick={() => editor.setTool('gradient')} title="Gradient tool (G): drag the gradient's ends and stops on the canvas">
+          Handles
+        </button>
+      </div>
+    )
+  }
   if (a.kind === 'fill') {
     const hex = toHex(a.color.r, a.color.g, a.color.b)
     return (
@@ -294,6 +323,11 @@ function LayerProperties() {
         <button className="ghost" onClick={() => editor.setColor('fg', hex)} title="Use as foreground color">
           Pick
         </button>
+        {!a.role && !editor.doc?.isInRegion(a) && (
+          <button className="ghost" onClick={() => editor.openGradientEditor(a.id)} title="Turn this color fill into a gradient you can edit">
+            Gradient
+          </button>
+        )}
       </div>
     )
   }

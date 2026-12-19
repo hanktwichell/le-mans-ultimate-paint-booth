@@ -4,6 +4,8 @@ import type { Layer, LayerMask, PixelLayer } from '../doc/types'
 import { corners, gridXf, sourceMatrix, sourcePinQuad } from '../editor/layerSource'
 import { sourceFileData } from './sourceFile'
 import type { StripeData } from '../editor/stripes'
+import { splitStops } from '../doc/effectsMath'
+import { gradientPaint, toPsdPlacement, type GradientFill } from '../doc/gradientFill'
 import { writeAppXmp, type PinSave, type SavedText } from './decalXmp'
 import type { Decal, TeamPlacement } from '../doc/types'
 
@@ -48,6 +50,7 @@ let nextTextId = 1
 let finishes: Record<string, [number, number, number]> = {}
 let finishExtras: Record<string, { texture?: unknown; ghost?: boolean }> = {}
 let stripes: Record<string, StripeData> = {}
+let gradients: Record<string, GradientFill> = {}
 let teamPlacements: Record<string, Record<string, TeamPlacement | null>> = {}
 /** Linked logos' set ids by layer id. */
 let logoLinks: Record<string, string> = {}
@@ -164,14 +167,18 @@ function convertLayer(l: Layer, doc: LiveryDocument, files: Map<string, LinkedFi
       // pixels, so write both. A solid pixel layer read as a fill goes back as pixels.
       const c = createCanvas(doc.width, doc.height)
       const g = ctx2d(c)
-      g.fillStyle = `rgb(${l.color.r},${l.color.g},${l.color.b})`
+      g.fillStyle = l.gradient ? gradientPaint(g, l.gradient) : `rgb(${l.color.r},${l.color.g},${l.color.b})`
       g.fillRect(0, 0, c.width, c.height)
       out.canvas = c
       out.left = 0
       out.top = 0
       out.right = doc.width
       out.bottom = doc.height
-      if (!wasPixel) out.vectorFill = { type: 'color', color: { r: l.color.r, g: l.color.g, b: l.color.b } }
+      if (l.gradient) {
+        // Photoshop's own Gradient Fill layer, plus the exact line in the XMP (Photoshop rounds it).
+        const p = toPsdPlacement(l.gradient, doc.width, doc.height)
+        out.vectorFill = { type: 'solid', name: 'Custom', smoothness: 1, ...splitStops(l.gradient.stops), style: p.style, angle: p.angle, scale: p.scale, offset: p.offset, align: true, reverse: false, dither: false }
+      } else if (!wasPixel) out.vectorFill = { type: 'color', color: { r: l.color.r, g: l.color.g, b: l.color.b } }
       break
     }
     case 'adjustment':
@@ -184,6 +191,10 @@ function convertLayer(l: Layer, doc: LiveryDocument, files: Map<string, LinkedFi
     if (typeof out.id !== 'number') out.id = nextTextId++
     finishes[out.id] = [...l.finish]
     if (l.finishTexture || l.ghost) finishExtras[out.id] = { ...(l.finishTexture ? { texture: { ...l.finishTexture } } : {}), ...(l.ghost ? { ghost: true } : {}) }
+  }
+  if (l.kind === 'fill' && l.gradient) {
+    if (typeof out.id !== 'number') out.id = nextTextId++
+    gradients[out.id] = l.gradient
   }
   if (l.kind === 'pixel' && l.stripes) {
     if (typeof out.id !== 'number') out.id = nextTextId++
@@ -242,6 +253,7 @@ export function exportPsd(doc: LiveryDocument, composite: HTMLCanvasElement): Ui
   finishes = {}
   finishExtras = {}
   stripes = {}
+  gradients = {}
   teamPlacements = {}
   logoLinks = {}
   usedIds.clear()
@@ -265,6 +277,7 @@ export function exportPsd(doc: LiveryDocument, composite: HTMLCanvasElement): Ui
     finishes,
     finishExtras,
     stripes,
+    gradients,
     zones: doc.zones,
     swatches: doc.swatches,
     accMaterial: doc.game === 'acc' ? doc.accMaterial : undefined,
@@ -274,6 +287,7 @@ export function exportPsd(doc: LiveryDocument, composite: HTMLCanvasElement): Ui
   finishes = {}
   finishExtras = {}
   stripes = {}
+  gradients = {}
   teamPlacements = {}
   logoLinks = {}
   if (xmp) res.xmpMetadata = xmp

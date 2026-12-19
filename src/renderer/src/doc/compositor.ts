@@ -3,6 +3,7 @@ import type { Layer, LayerMask, PixelLayer, AdjustmentLayer, FillLayer, GroupLay
 import { compositeOp } from './blend'
 import { adjustmentFilter } from './adjustments'
 import { applyEffects, hasRenderableEffects, type EffectsContext, type Placed } from './effects'
+import { gradientKey, gradientPaint } from './gradientFill'
 import { DEFAULT_SPEC } from '../iracing/spec'
 import { specTexturePixels, textureKey, weatherPixels, type FinishTexture } from '../iracing/specTexture'
 
@@ -33,6 +34,12 @@ let styledDecal: StyledDecal | null = null
 export function setStyledDecalRenderer(f: StyledDecal | null): void {
   styledDecal = f
 }
+/** A fill layer's paint: its gradient, or its color, for a context whose (0, 0) is document point (ox, oy). */
+export function fillStyleOf(g: CanvasRenderingContext2D, layer: FillLayer, ox: number, oy: number): string | CanvasGradient {
+  if (layer.gradient) return gradientPaint(g, layer.gradient, ox, oy)
+  return `rgb(${layer.color.r},${layer.color.g},${layer.color.b})`
+}
+
 const fillCache = new WeakMap<Layer, { key: string; maskCanvas?: HTMLCanvasElement; effects: unknown; placed: Placed }>()
 
 class CanvasPool {
@@ -204,12 +211,12 @@ export class Compositor {
   /** A fill layer with layer effects (LMU templates put a Color Overlay on the base layer). */
   private fillContent(layer: FillLayer): Placed {
     const m = layer.mask
-    const key = `${layerRev(layer)}:${layer.fillOpacity ?? 1}:${layer.color.r},${layer.color.g},${layer.color.b}:${m ? `${m.x},${m.y},${m.disabled},${m.defaultColor}` : '-'}`
+    const key = `${layerRev(layer)}:${layer.fillOpacity ?? 1}:${layer.color.r},${layer.color.g},${layer.color.b}:${layer.gradient ? gradientKey(layer.gradient) : ''}:${m ? `${m.x},${m.y},${m.disabled},${m.defaultColor}` : '-'}`
     const cached = fillCache.get(layer)
     if (cached && cached.key === key && cached.maskCanvas === m?.canvas && cached.effects === layer.effects) return cached.placed
     const c = createCanvas(this.doc.width, this.doc.height)
     const g = ctx2d(c)
-    g.fillStyle = `rgb(${layer.color.r},${layer.color.g},${layer.color.b})`
+    g.fillStyle = fillStyleOf(g, layer, 0, 0)
     g.fillRect(0, 0, c.width, c.height)
     if (m && !m.disabled) {
       const mc = this.maskIn(m, c.width, c.height, 0, 0)
@@ -234,12 +241,11 @@ export class Compositor {
       g.restore()
       return
     }
-    const color = `rgb(${layer.color.r},${layer.color.g},${layer.color.b})`
     if (!layer.mask || layer.mask.disabled) {
       g.save()
       g.globalAlpha = alpha
       g.globalCompositeOperation = op
-      g.fillStyle = color
+      g.fillStyle = fillStyleOf(g, layer, this.ox, this.oy)
       g.fillRect(0, 0, target.width, target.height)
       g.restore()
       return
@@ -247,7 +253,7 @@ export class Compositor {
     const m = this.maskIn(layer.mask, target.width, target.height, this.ox, this.oy)
     const mg = ctx2d(m)
     mg.globalCompositeOperation = 'source-in'
-    mg.fillStyle = color
+    mg.fillStyle = fillStyleOf(mg, layer, this.ox, this.oy)
     mg.fillRect(0, 0, m.width, m.height)
     g.save()
     g.globalAlpha = alpha

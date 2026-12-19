@@ -8,6 +8,8 @@ import { Icons } from './icons'
 import { TOOL_ICONS } from './toolIcons'
 import { useEditor } from './useEditor'
 import type { CursorInfo } from './CanvasView'
+import { GradientChip } from './GradientEditor'
+import { GRADIENT_STYLES } from '../doc/gradientFill'
 
 export const TOOLS: [ToolId, string, string][] = [
   ['move', 'Move', 'V'],
@@ -46,7 +48,7 @@ const TOOL_HINTS: Record<ToolId, string> = {
   eraser: 'Erase pixels on the active layer.',
   clone: 'Alt-click a source, then paint a copy of it.',
   fill: 'Fill an area of similar color.',
-  gradient: 'Drag to draw a gradient from the foreground to the background color.',
+  gradient: 'Drag to draw a gradient. It goes on a new gradient layer you can change later: drag its ends and stops, or click the gradient preview to edit its colors.',
   rect: 'Draw a rectangle shape.',
   ellipse: 'Draw an ellipse shape.',
   line: 'Draw a straight line.',
@@ -208,6 +210,70 @@ function SymmetryControls() {
           <button onClick={() => editor.setSymmetryAxis(d.width / 2, d.height / 2)} title="Put the axes at the center of the image">
             Center
           </button>
+        </>
+      )}
+    </>
+  )
+}
+
+/**
+ * The Gradient tool's options. With a Gradient Fill layer selected they show and change that layer;
+ * otherwise they set the gradient the next drag draws.
+ */
+function GradientToolOptions() {
+  const s = editor.settings
+  const set = (patch: Partial<typeof s>): void => {
+    Object.assign(editor.settings, patch)
+    editor.emit()
+  }
+  const gl = editor.activeGradientLayer
+  const gr = gl?.gradient
+  const style = gr ? gr.style : s.gradient
+  const stops = gr ? gr.stops : editor.gradientToolStops()
+  return (
+    <>
+      <GradientChip wide stops={stops} title={gl ? `Edit "${gl.name}" (colors, stops, opacity, style)` : 'Choose the colors and stops the next gradient uses'} onClick={() => editor.openGradientEditor(gl ? gl.id : null)} />
+      <select
+        value=""
+        title="Ready-made gradients"
+        onChange={(e) => {
+          const p = editor.gradientPresetList().find((x) => x.name === e.target.value)
+          if (!p) return
+          if (gl && gr) editor.setGradient(gl, { ...gr, stops: p.stops }, 'Gradient Preset')
+          else set({ gradientStops: p.name === 'Foreground to Background' ? null : p.stops, gradientTransparent: false })
+        }}
+      >
+        <option value="">Presets...</option>
+        {editor.gradientPresetList().map((p) => (
+          <option key={p.name} value={p.name}>
+            {p.name}
+          </option>
+        ))}
+      </select>
+      <div className="seg">
+        {GRADIENT_STYLES.map((x) => (
+          <button
+            key={x.id}
+            className={style === x.id ? 'on' : ''}
+            title={x.hint}
+            onClick={() => {
+              if (gl && gr) editor.setGradient(gl, { ...gr, style: x.id }, 'Gradient Style')
+              set({ gradient: x.id })
+            }}
+          >
+            {x.label}
+          </button>
+        ))}
+      </div>
+      {gl ? (
+        <span className="muted small">Editing &quot;{gl.name}&quot;: drag its ends, stops or line. Select another layer to start a new gradient.</span>
+      ) : (
+        <>
+          <label title="On: each drag makes a Gradient Fill layer you can change later (colors, stops, angle, style). Off: the gradient is painted into the selected layer.">
+            <input type="checkbox" checked={s.gradientLayer} onChange={(e) => set({ gradientLayer: e.target.checked })} />
+            Editable gradient layer
+          </label>
+          {!s.gradientLayer && <Slider label="Opacity" value={s.opacity * 100} min={1} max={100} onChange={(v) => set({ opacity: v / 100 })} unit="%" />}
         </>
       )}
     </>
@@ -577,23 +643,7 @@ export function OptionsBar() {
                 </label>
               </>
             )}
-            {t === 'gradient' && (
-              <>
-                <div className="seg">
-                  <button className={s.gradient === 'linear' ? 'on' : ''} onClick={() => set({ gradient: 'linear' })}>
-                    Linear
-                  </button>
-                  <button className={s.gradient === 'radial' ? 'on' : ''} onClick={() => set({ gradient: 'radial' })}>
-                    Radial
-                  </button>
-                </div>
-                <label>
-                  <input type="checkbox" checked={s.gradientTransparent} onChange={(e) => set({ gradientTransparent: e.target.checked })} />
-                  Foreground to transparent
-                </label>
-                <Slider label="Opacity" value={s.opacity * 100} min={1} max={100} onChange={(v) => set({ opacity: v / 100 })} unit="%" />
-              </>
-            )}
+            {t === 'gradient' && <GradientToolOptions />}
             {(t === 'rect' || t === 'ellipse' || t === 'line') && (
               <>
                 {t !== 'line' && (

@@ -1,5 +1,6 @@
 import * as THREE from 'three'
-import { Compositor, setStyledDecalRenderer } from '../doc/compositor'
+import { Compositor, fillStyleOf, setStyledDecalRenderer } from '../doc/compositor'
+import { defaultGradient, gradientColors, gradientPaint, gradientPresets, mapGradientColors, pointAt, projectOnLine, cleanStops, type GradientFill, type GradientStop, type GradientStyle } from '../doc/gradientFill'
 import { applyEffects, hasRenderableEffects, type EffectsContext } from '../doc/effects'
 import { LiveryDocument, createCanvas, ctx2d, makeFill, makeGroup, makePixelLayer, newLayerId, layerBounds, type ChangeKind } from '../doc/document'
 import type { AdjustmentLayer, FillLayer, GroupLayer, Layer, LayerMask, LayerSource, PixelLayer, TeamPlacement, TextData } from '../doc/types'
@@ -135,6 +136,7 @@ function fitInto(img: HTMLCanvasElement, w: number, h: number, bg: string): HTML
 }
 export type DialogId =
   | null
+  | 'gradient-editor'
   | 'export-lmu'
   | 'export-image'
   | 'settings'
@@ -323,8 +325,12 @@ export interface ToolSettings {
   tolerance: number
   contiguous: boolean
   sampleAll: boolean
-  gradient: 'linear' | 'radial'
+  gradient: GradientStyle
   gradientTransparent: boolean
+  /** The tool's own stops; null follows the foreground and background colors. */
+  gradientStops: GradientStop[] | null
+  /** Drag makes a Gradient Fill layer that can be edited again (on), or paints into the layer (off). */
+  gradientLayer: boolean
   shapeFill: boolean
   strokeWidth: number
   pressureSize: boolean
@@ -443,6 +449,8 @@ export class Editor {
     sampleAll: true,
     gradient: 'linear',
     gradientTransparent: false,
+    gradientStops: null,
+    gradientLayer: true,
     shapeFill: true,
     strokeWidth: 8,
     pressureSize: true,
@@ -559,6 +567,10 @@ export class Editor {
   private interacting = false
   private stroke: BrushStroke | null = null
   private gradientEdit: { edit: PixelEdit; x0: number; y0: number } | null = null
+  /** A drag on a Gradient Fill layer: drawing its line, or moving one of its handles. */
+  private gradientDrag: { layer: FillLayerT; before: GradientFill | null; tree: GroupLayer | null; handle: GradientHandle; x0: number; y0: number; label: string } | null = null
+  /** The open Gradient Editor: the layer it edits (null edits the tool's gradient) and how it was. */
+  gradientEditing: { layerId: number | null; before: GradientFill; selected: number; toolStops: GradientStop[] | null } | null = null
   private pendingModel: { object: THREE.Object3D; flipY: boolean; uvChannel: 0 | 1; roles?: Record<string, PartRole> } | null = null
   private propCoalesce: { layer: Layer; label: string; time: number; before: Record<string, unknown>; entry: HistoryEntry & { after: Record<string, unknown> } } | null = null
   private clipboard: { canvas: HTMLCanvasElement; x: number; y: number; source?: LayerSource; name?: string } | null = null
@@ -1650,7 +1662,7 @@ export class Editor {
   }
 
   undo(): void {
-    if (this.stroke || this.gradientEdit) return
+    if (this.stroke || this.gradientEdit || this.gradientDrag) return
     if (this.transform) {
       this.cancelTransform()
       return
@@ -1893,10 +1905,11 @@ export class Editor {
     if (a.kind !== 'fill') return this.toast('Only fill, text and logo layers can be rasterized.', 'info')
     const c = createCanvas(doc.width, doc.height)
     const g = ctx2d(c)
-    g.fillStyle = `rgb(${a.color.r},${a.color.g},${a.color.b})`
+    g.fillStyle = fillStyleOf(g, a, 0, 0)
     g.fillRect(0, 0, doc.width, doc.height)
     const px: PixelLayer = { ...a, kind: 'pixel', canvas: c, x: 0, y: 0 } as unknown as PixelLayer
     delete (px as unknown as Record<string, unknown>).color
+    delete (px as unknown as Record<string, unknown>).gradient
     this.structural('Rasterize Layer', () => {
       const parent = doc.parentOf(a) ?? doc.root
       parent.children.splice(parent.children.indexOf(a), 1, px)
@@ -2134,7 +2147,8 @@ export class Editor {
     g.globalCompositeOperation = 'source-over'
   }
 
-  beginGradient(x: number, y: number): boolean {
+  beginGradient(x: number, y: number, handle: GradientHandle | null = null): boolean {
+    if (this.beginGradientLayerDrag(x, y, handle)) return true
     const t = this.editTarget()
     if (!t || !this.doc) return false
     this.gradientEdit = { edit: new PixelEdit(this.doc, t.layer, t.which), x0: x, y0: y }
@@ -2143,6 +2157,7 @@ export class Editor {
   }
 
   updateGradient(x: number, y: number): void {
+    if (this.gradientDrag) return this.updateGradientLayerDrag(x, y)
     const ge = this.gradientEdit
     const doc = this.doc
     if (!ge || !doc) return
@@ -2151,14 +2166,9 @@ export class Editor {
     const c = createCanvas(doc.width, doc.height)
     const g = ctx2d(c)
     const mask = edit.which === 'mask'
-    const a = mask ? '#ffffff' : this.fg
-    const b = mask ? '#000000' : this.bg
-    const grad = this.settings.gradient === 'radial' ? g.createRadialGradient(x0, y0, 0, x0, y0, Math.max(1, Math.hypot(x - x0, y - y0))) : g.createLinearGradient(x0, y0, x, y)
-    const [ar, ag, ab] = parseColor(a)
-    const [br, bgc, bb] = parseColor(b)
-    grad.addColorStop(0, `rgba(${ar},${ag},${ab},1)`)
-    grad.addColorStop(1, this.settings.gradientTransparent ? `rgba(${ar},${ag},${ab},0)` : `rgba(${br},${bgc},${bb},1)`)
-    g.fillStyle = grad
+    // A mask takes the gradient's brightness: white to black unless the tool has its own stops.
+    const stops = mask && !this.settings.gradientStops ? cleanStops([{ location: 0, color: '#ffffff', opacity: 1 }, { location: 1, color: '#000000', opacity: 1 }]) : this.gradientToolStops()
+    g.fillStyle = gradientPaint(g, { style: this.settings.gradient, stops, x0, y0, x1: x, y1: y })
     g.fillRect(0, 0, doc.width, doc.height)
     if (this.selection) {
       g.globalCompositeOperation = 'destination-in'
@@ -2203,6 +2213,7 @@ export class Editor {
   }
 
   endGradient(): void {
+    if (this.gradientDrag) return this.endGradientLayerDrag()
     const ge = this.gradientEdit
     if (!ge) return
     this.gradientEdit = null
@@ -2210,6 +2221,317 @@ export class Editor {
     const e = ge.edit.commit('Gradient', () => this.doc?.changed('pixels', ge.edit.layer))
     if (e) this.history.push(e)
     this.doc?.changed('pixels', ge.edit.layer)
+  }
+
+  // ---------------------------------------------------------------- gradient fill layers
+
+  /** The gradient tool's stops: its own, or the foreground to the background (or to clear). */
+  gradientToolStops(): GradientStop[] {
+    if (this.settings.gradientStops) return this.settings.gradientStops
+    const fg = toHex6(...parseColor(this.fg))
+    const bg = toHex6(...parseColor(this.bg))
+    return cleanStops([
+      { location: 0, color: fg, opacity: 1 },
+      this.settings.gradientTransparent ? { location: 1, color: fg, opacity: 0 } : { location: 1, color: bg, opacity: 1 }
+    ])
+  }
+
+  /** The active layer when it is a Gradient Fill layer whose gradient (not mask) is being edited. */
+  get activeGradientLayer(): FillLayerT | null {
+    const a = this.activeLayer
+    if (!a || a.kind !== 'fill' || !a.gradient) return null
+    if (this.editMask && a.mask) return null
+    return a
+  }
+
+  /** Which handle of the active gradient layer is at (x, y), within `tol` document pixels. */
+  gradientHandleAt(x: number, y: number, tol: number): GradientHandle | null {
+    const l = this.activeGradientLayer
+    if (!l || l.locked || !l.gradient) return null
+    const gr = l.gradient
+    const near = (p: { x: number; y: number }): number => Math.hypot(p.x - x, p.y - y)
+    if (near({ x: gr.x1, y: gr.y1 }) <= tol) return { kind: 'end' }
+    if (near({ x: gr.x0, y: gr.y0 }) <= tol) return { kind: 'start' }
+    let best = -1
+    let bestD = tol
+    gr.stops.forEach((st, i) => {
+      if (st.location <= 0.001 || st.location >= 0.999) return
+      const d = near(pointAt(gr, st.location))
+      if (d <= bestD) {
+        best = i
+        bestD = d
+      }
+    })
+    if (best >= 0) return { kind: 'stop', index: best }
+    // Anywhere along the line between: the whole gradient moves.
+    const t = projectOnLine(gr, x, y)
+    const p = pointAt(gr, t)
+    if (t > 0 && t < 1 && near(p) <= tol * 0.6) return { kind: 'move' }
+    return null
+  }
+
+  /**
+   * Starts a drag with the Gradient tool that works on a Gradient Fill layer: on the active one's
+   * handles it moves that handle, elsewhere on it it draws its line again; on any other layer (with
+   * the editable option on) it makes a new Gradient Fill layer, masked to the selection.
+   */
+  private beginGradientLayerDrag(x: number, y: number, handle: GradientHandle | null): boolean {
+    const doc = this.doc
+    if (!doc) return false
+    this.commitTransform()
+    const a = this.activeGradientLayer
+    if (a) {
+      if (a.locked) {
+        this.toast(`"${a.name}" is locked.`, 'error')
+        return true
+      }
+      const h = handle ?? { kind: 'redraw' as const }
+      const label = h.kind === 'redraw' ? 'Draw Gradient' : h.kind === 'stop' ? 'Move Gradient Stop' : 'Move Gradient'
+      this.gradientDrag = { layer: a, before: a.gradient!, tree: null, handle: h, x0: x, y0: y, label }
+      if (h.kind === 'redraw') a.gradient = { ...a.gradient!, x0: x, y0: y, x1: x, y1: y }
+      this.interacting = true
+      return true
+    }
+    if (!this.settings.gradientLayer) return false
+    // Painting a gradient into a mask, or into a layer's pixels, stays a pixel gradient.
+    const act = this.activeLayer
+    if (this.editMask && act?.mask) return false
+    const tree = doc.snapshotTree()
+    const l = this.makeGradientLayer({ style: this.settings.gradient, stops: this.gradientToolStops(), x0: x, y0: y, x1: x, y1: y })
+    doc.insertAbove(l, this.insertionPoint())
+    this.activeId = l.id
+    this.editMask = false
+    this.gradientDrag = { layer: l, before: null, tree, handle: { kind: 'redraw' }, x0: x, y0: y, label: 'New Gradient Layer' }
+    this.interacting = true
+    doc.changed('structure')
+    this.emit()
+    return true
+  }
+
+  /** A Gradient Fill layer for `gr`, masked to the selection when there is one. */
+  private makeGradientLayer(gr: GradientFill): FillLayerT {
+    const doc = this.doc!
+    const [r, g, b] = hexToRgb(gr.stops[0].color)
+    const l = makeFill('Gradient Fill', r, g, b)
+    l.gradient = gr
+    if (this.selection) {
+      const c = createCanvas(doc.width, doc.height)
+      const mg = ctx2d(c)
+      mg.drawImage(this.selection.mask(), 0, 0)
+      l.mask = { canvas: c, x: 0, y: 0, defaultColor: 0, disabled: false }
+    }
+    return l
+  }
+
+  private updateGradientLayerDrag(x: number, y: number): void {
+    const d = this.gradientDrag
+    if (!d || !this.doc) return
+    const gr = d.layer.gradient!
+    const b = d.before ?? gr
+    const h = d.handle
+    let next: GradientFill
+    switch (h.kind) {
+      case 'redraw':
+        next = { ...gr, x0: d.x0, y0: d.y0, x1: x, y1: y }
+        break
+      case 'start':
+        next = { ...b, x0: x, y0: y }
+        break
+      case 'end':
+        next = { ...b, x1: x, y1: y }
+        break
+      case 'move': {
+        const dx = x - d.x0
+        const dy = y - d.y0
+        next = { ...b, x0: b.x0 + dx, y0: b.y0 + dy, x1: b.x1 + dx, y1: b.y1 + dy }
+        break
+      }
+      case 'stop': {
+        const t = Math.min(0.999, Math.max(0.001, projectOnLine(b, x, y)))
+        const stops = b.stops.map((st, i) => (i === h.index ? { ...st, location: t } : st))
+        next = { ...b, stops }
+        break
+      }
+    }
+    d.layer.gradient = next
+    this.doc.changed('props', d.layer)
+  }
+
+  private endGradientLayerDrag(): void {
+    const d = this.gradientDrag
+    const doc = this.doc
+    this.gradientDrag = null
+    this.interacting = false
+    if (!d || !doc) return
+    const l = d.layer
+    let gr = l.gradient!
+    // A click without a drag: a linear gradient across the document through the click.
+    if (d.handle.kind === 'redraw' && Math.hypot(gr.x1 - gr.x0, gr.y1 - gr.y0) < 2) {
+      if (d.before) gr = d.before
+      else gr = { ...defaultGradient(gr.stops, doc.width, doc.height, gr.style) }
+      l.gradient = gr
+    }
+    if (d.handle.kind === 'stop') l.gradient = gr = { ...gr, stops: cleanStops(gr.stops) }
+    const [r, g, b] = hexToRgb(gr.stops[0].color)
+    l.color = { r, g, b }
+    if (d.tree) {
+      const before = d.tree
+      const after = doc.snapshotTree()
+      const activeAfter = l.id
+      this.history.push({
+        label: d.label,
+        bytes: 1000,
+        undo: () => {
+          doc.restoreTree(before)
+          this.activeId = this.activeId === activeAfter ? null : this.activeId
+          this.notifyStructure()
+        },
+        redo: () => {
+          doc.restoreTree(after)
+          this.activeId = activeAfter
+          this.notifyStructure()
+        }
+      })
+      doc.changed('structure')
+    } else if (d.before && d.before !== gr) this.pushGradientStep(l, d.before, gr, d.label)
+    doc.changed('props', l)
+    this.emit()
+  }
+
+  /** Changes a Gradient Fill layer's gradient as one undo step. */
+  setGradient(l: FillLayerT, gr: GradientFill, label: string): void {
+    if (!this.doc || !l.gradient || l.locked) return
+    const before = l.gradient
+    const after = { ...gr, stops: cleanStops(gr.stops) }
+    l.gradient = after
+    const [r, g, b] = hexToRgb(after.stops[0].color)
+    l.color = { r, g, b }
+    this.doc.changed('props', l)
+    this.pushGradientStep(l, before, after, label)
+    this.emit()
+  }
+
+  /** One undo step for a gradient change made already. */
+  private pushGradientStep(l: FillLayerT, before: GradientFill, after: GradientFill, label: string): void {
+    const doc = this.doc
+    if (!doc) return
+    const put = (gr: GradientFill): void => {
+      l.gradient = gr
+      const [r, g, b] = hexToRgb(gr.stops[0].color)
+      l.color = { r, g, b }
+      doc.changed('props', l)
+      this.emit()
+    }
+    this.history.push({ label, bytes: 300, undo: () => put(before), redo: () => put(after) })
+    this.propCoalesce = null
+    doc.dirty = true
+  }
+
+  /**
+   * Layer > New Fill Layer > Gradient: a Gradient Fill layer across the selection (or the whole
+   * file) in the tool's gradient, then the Gradient Editor to change it.
+   */
+  newGradientLayer(): void {
+    const doc = this.doc
+    if (!doc) return
+    this.commitTransform()
+    const b = this.selection && !this.selection.inverted ? this.selection.bounds() : null
+    const base = defaultGradient(this.gradientToolStops(), b ? b.w : doc.width, b ? b.h : doc.height, this.settings.gradient)
+    const gr: GradientFill = b ? { ...base, x0: base.x0 + b.x, y0: base.y0 + b.y, x1: base.x1 + b.x, y1: base.y1 + b.y } : base
+    const l = this.makeGradientLayer(gr)
+    this.structural('New Gradient Layer', () => {
+      doc.insertAbove(l, this.insertionPoint())
+      this.activeId = l.id
+    })
+    this.editMask = false
+    this.openGradientEditor()
+  }
+
+  /** Turns a color fill into a gradient fill (its color to the background color), or opens the editor on one. */
+  openGradientEditor(layerId: number | null = null): void {
+    const doc = this.doc
+    const target = layerId !== null ? doc?.findById(layerId) : this.activeLayer
+    if (target && target.kind === 'fill' && !target.gradient && !target.role && !(doc && doc.isInRegion(target))) {
+      const c = toHex6(target.color.r, target.color.g, target.color.b)
+      const gr = defaultGradient([{ location: 0, color: c, opacity: 1 }, { location: 1, color: toHex6(...parseColor(this.bg)), opacity: 1 }], doc!.width, doc!.height)
+      this.setProps(target, { gradient: gr } as Partial<Layer>, 'Make Gradient Fill')
+      this.propCoalesce = null
+    }
+    if (target && target.kind === 'fill' && target.gradient) {
+      if (this.activeId !== target.id) this.selectLayer(target.id)
+      this.gradientEditing = { layerId: target.id, before: target.gradient, selected: 0, toolStops: this.settings.gradientStops }
+    } else {
+      const d = doc ? defaultGradient(this.gradientToolStops(), doc.width, doc.height, this.settings.gradient) : { style: this.settings.gradient, stops: this.gradientToolStops(), x0: 0, y0: 0, x1: 1, y1: 0 }
+      this.gradientEditing = { layerId: null, before: d, selected: 0, toolStops: this.settings.gradientStops }
+    }
+    this.dialog = 'gradient-editor'
+    this.emit()
+  }
+
+  /** The gradient the open Gradient Editor shows. */
+  get editingGradient(): GradientFill | null {
+    const e = this.gradientEditing
+    if (!e) return null
+    if (e.layerId === null) return { ...e.before, style: this.settings.gradient, stops: this.gradientToolStops() }
+    const l = this.doc?.findById(e.layerId)
+    return l && l.kind === 'fill' && l.gradient ? l.gradient : null
+  }
+
+  /** Shows a change from the Gradient Editor at once (the undo step is made when it closes). */
+  previewGradient(patch: Partial<GradientFill>): void {
+    const e = this.gradientEditing
+    if (!e) return
+    if (e.layerId === null) {
+      if (patch.stops) this.settings.gradientStops = patch.stops
+      if (patch.style) this.settings.gradient = patch.style
+      this.emit()
+      return
+    }
+    const l = this.doc?.findById(e.layerId)
+    if (!l || l.kind !== 'fill' || !l.gradient) return
+    l.gradient = { ...l.gradient, ...patch }
+    const first = l.gradient.stops.reduce((a, b) => (b.location < a.location ? b : a))
+    const [r, g, b] = hexToRgb(first.color)
+    l.color = { r, g, b }
+    this.doc!.changed('props', l)
+    this.emit()
+  }
+
+  /** Closes the Gradient Editor, keeping the change as one undo step or putting the gradient back. */
+  closeGradientEditor(apply: boolean): void {
+    const e = this.gradientEditing
+    this.gradientEditing = null
+    if (this.dialog === 'gradient-editor') this.dialog = null
+    if (!e) return this.emit()
+    if (e.layerId === null) {
+      if (!apply) {
+        this.settings.gradient = e.before.style
+        this.settings.gradientStops = e.toolStops
+      } else if (this.settings.gradientStops) this.settings.gradientStops = cleanStops(this.settings.gradientStops)
+      return this.emit()
+    }
+    const l = this.doc?.findById(e.layerId)
+    if (l && l.kind === 'fill' && l.gradient) {
+      if (!apply) {
+        l.gradient = e.before
+        const [r, g, b] = hexToRgb(e.before.stops[0].color)
+        l.color = { r, g, b }
+        this.doc!.changed('props', l)
+      } else {
+        const cleaned = { ...l.gradient, stops: cleanStops(l.gradient.stops) }
+        l.gradient = cleaned
+        if (gradientChanged(e.before, cleaned)) this.pushGradientStep(l, e.before, cleaned, 'Edit Gradient')
+        // The tool draws the next gradient in the same colors.
+        this.settings.gradientStops = cleaned.stops
+        this.settings.gradient = cleaned.style
+      }
+    }
+    this.emit()
+  }
+
+  /** Ready-made gradients for the editor and the tool. */
+  gradientPresetList(): ReturnType<typeof gradientPresets> {
+    return gradientPresets(toHex6(...parseColor(this.fg)), toHex6(...parseColor(this.bg)))
   }
 
   eyedrop(x: number, y: number): void {
@@ -3094,7 +3416,10 @@ export class Editor {
     const { layers } = this.recolorLayers(doc)
     const tally = new ColorTally()
     for (const l of layers) {
-      if (l.kind === 'fill') tally.addColor([l.color.r, l.color.g, l.color.b], l.id, doc.width * doc.height)
+      if (l.kind === 'fill' && l.gradient) {
+        const cols = gradientColors(l.gradient)
+        for (const c of cols) tally.addColor(c, l.id, (doc.width * doc.height) / cols.length)
+      } else if (l.kind === 'fill') tally.addColor([l.color.r, l.color.g, l.color.b], l.id, doc.width * doc.height)
       else {
         const c = l.canvas
         const data = c.getContext('2d', { willReadFrequently: true })!.getImageData(0, 0, c.width, c.height).data
@@ -4969,8 +5294,11 @@ export class Editor {
           left++
           continue
         }
-        tally.addColor([l.color.r, l.color.g, l.color.b], l.id, doc.width * doc.height)
-        items.push({ layer: l, fill: { ...l.color } })
+        if (l.gradient) {
+          const cols = gradientColors(l.gradient)
+          for (const c of cols) tally.addColor(c, l.id, (doc.width * doc.height) / cols.length)
+        } else tally.addColor([l.color.r, l.color.g, l.color.b], l.id, doc.width * doc.height)
+        items.push({ layer: l, fill: { ...l.color }, grad: l.gradient })
         continue
       }
       const c = l.canvas
@@ -5064,12 +5392,15 @@ export class Editor {
     if (l.kind === 'fill') {
       const c = it.fill!
       let next = { ...c }
+      let grad = it.grad
       if (map) {
         const [r, g, b] = parseColor(mapHex(map, toHex6(c.r, c.g, c.b)))
         next = { r, g, b }
+        if (grad) grad = mapGradientColors(grad, (hex) => mapHex(map, hex))
       }
       return () => {
         l.color = next
+        if (grad) l.gradient = grad
       }
     }
     const snap = it.snap!
@@ -5155,17 +5486,22 @@ export class Editor {
     if (!changed.length) return this.emit()
     if (!apply) {
       for (const it of changed) {
-        if (it.layer.kind === 'fill') it.layer.color = { ...it.fill! }
-        else applySnap(it.layer, it.snap!)
+        if (it.layer.kind === 'fill') {
+          it.layer.color = { ...it.fill! }
+          if (it.grad) it.layer.gradient = it.grad
+        } else applySnap(it.layer, it.snap!)
         doc.changed(it.layer.kind === 'fill' ? 'props' : 'pixels', it.layer)
       }
       return this.emit()
     }
-    const before = changed.map((it) => ({ it, fill: it.fill, snap: it.snap }))
-    const after = changed.map((it) => ({ it, fill: it.layer.kind === 'fill' ? { ...it.layer.color } : undefined, snap: it.layer.kind === 'pixel' ? snapLayer(it.layer) : undefined }))
+    const before = changed.map((it) => ({ it, fill: it.fill, grad: it.grad, snap: it.snap }))
+    const after = changed.map((it) => ({ it, fill: it.layer.kind === 'fill' ? { ...it.layer.color } : undefined, grad: it.layer.kind === 'fill' ? it.layer.gradient : undefined, snap: it.layer.kind === 'pixel' ? snapLayer(it.layer) : undefined }))
     const put = (list: typeof before): void => {
-      for (const { it, fill, snap } of list) {
-        if (it.layer.kind === 'fill' && fill) it.layer.color = { ...fill }
+      for (const { it, fill, grad, snap } of list) {
+        if (it.layer.kind === 'fill' && fill) {
+          it.layer.color = { ...fill }
+          if (grad) it.layer.gradient = grad
+        }
         else if (it.layer.kind === 'pixel' && snap) applySnap(it.layer, snap)
         doc.changed(it.layer.kind === 'fill' ? 'props' : 'pixels', it.layer)
       }
@@ -8248,7 +8584,8 @@ export class Editor {
     const tpl = m?.tpl
     if (!m || !doc || !tpl || !m.car.transfer || !m.car.mapper) return
     this.dropMoveResult()
-    const copies = designLayers(doc).map((l) => copyLayer(l, doc.game === tpl.game))
+    // A gradient fill is laid out on this template: as paint it is carried through the cars like any other.
+    const copies = designLayers(doc).map((l) => gradientsToPaint(copyLayer(l, doc.game === tpl.game), doc))
     const c = this.followCar(tpl, m.car, new Set(), copies, true)
     const lost = new Set(c.lost)
     const prune = (list: Layer[]): Layer[] =>
@@ -10965,6 +11302,13 @@ export class Editor {
         return this.rotate90(-1)
       case 'new-fill':
         return this.newFillLayer()
+      case 'new-gradient-fill':
+        return this.newGradientLayer()
+      case 'edit-gradient': {
+        const a = this.activeLayer
+        if (!a || a.kind !== 'fill' || a.role || this.doc?.isInRegion(a)) return this.toast('Select a gradient fill or color fill layer to edit its gradient, or use Layer > New Gradient Fill Layer.', 'info', 5000)
+        return this.openGradientEditor()
+      }
       case 'group-layer':
         return this.groupSelected()
       case 'add-mask':
@@ -11128,10 +11472,36 @@ function assertDrawn(c: HTMLCanvasElement): void {
 
 type FillLayerT = Extract<Layer, { kind: 'fill' }>
 
+/** A part of a Gradient Fill layer the Gradient tool can drag on the canvas. */
+export type GradientHandle = { kind: 'start' } | { kind: 'end' } | { kind: 'move' } | { kind: 'redraw' } | { kind: 'stop'; index: number }
+
+/** Gradient fill layers (in `l` or under it) drawn into pixel layers, the same size as `doc`. */
+function gradientsToPaint(l: Layer, doc: LiveryDocument): Layer {
+  if (l.kind === 'group') {
+    l.children = l.children.map((k) => gradientsToPaint(k, doc))
+    return l
+  }
+  if (l.kind !== 'fill' || !l.gradient) return l
+  const c = createCanvas(doc.width, doc.height)
+  const g = ctx2d(c)
+  g.fillStyle = fillStyleOf(g, l, 0, 0)
+  g.fillRect(0, 0, doc.width, doc.height)
+  const px = { ...l, kind: 'pixel', canvas: c, x: 0, y: 0 } as unknown as PixelLayer
+  delete (px as unknown as Record<string, unknown>).color
+  delete (px as unknown as Record<string, unknown>).gradient
+  return px
+}
+
+function gradientChanged(a: GradientFill, b: GradientFill): boolean {
+  return JSON.stringify(a) !== JSON.stringify(b)
+}
+
 interface LiveryColorItem {
   layer: PixelLayer | FillLayerT
   /** A fill layer's color before. */
   fill?: { r: number; g: number; b: number }
+  /** A gradient fill layer's gradient before. */
+  grad?: GradientFill
   /** A pixel layer before. */
   snap?: LayerSnap
   /** Indexes of the livery colors found in this layer. */

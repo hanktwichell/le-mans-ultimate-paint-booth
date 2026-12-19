@@ -4,6 +4,7 @@ import { StripesDialog } from './StripesDialog'
 import { PresetsDialog } from './PresetsDialog'
 import { CarPaintsDialog } from './CarPaintsDialog'
 import { LayerStyleDialog } from './LayerStyleDialog'
+import { GradientEditorDialog } from './GradientEditor'
 import { filterById, type FilterValues } from '../editor/filters'
 import { PATTERNS, drawPattern, type PatternOptions } from '../editor/patterns'
 import { lmuCarbonImage, whenLmuCarbonReady } from '../editor/lmuCarbon'
@@ -1967,6 +1968,8 @@ export function ExtraDialogs() {
       return <CarPaintsDialog />
     case 'layer-style':
       return <LayerStyleDialog />
+    case 'gradient-editor':
+      return <GradientEditorDialog />
     default:
       return null
   }

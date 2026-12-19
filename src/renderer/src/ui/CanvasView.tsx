@@ -692,7 +692,43 @@ export default function CanvasView() {
         g.stroke()
         g.restore()
       }
-      if (dr && dr.kind === 'gradient') {
+      const gl = editor.tool === 'gradient' ? editor.activeGradientLayer : null
+      if (gl?.gradient && gl.visible) {
+        // The active Gradient Fill layer's line: drag its ends, its stops or the line itself to change it.
+        const gr = gl.gradient
+        const [ax, ay] = toScreen(gr.x0, gr.y0)
+        const [bx, by] = toScreen(gr.x1, gr.y1)
+        g.save()
+        g.lineWidth = 3
+        g.strokeStyle = 'rgba(0,0,0,0.55)'
+        g.beginPath()
+        g.moveTo(ax, ay)
+        g.lineTo(bx, by)
+        g.stroke()
+        g.lineWidth = 1.5
+        g.strokeStyle = '#fff'
+        g.stroke()
+        const dot = (x: number, y: number, fill: string, r: number, square: boolean): void => {
+          g.beginPath()
+          if (square) g.rect(x - r, y - r, r * 2, r * 2)
+          else g.arc(x, y, r, 0, Math.PI * 2)
+          g.fillStyle = fill
+          g.fill()
+          g.lineWidth = 2
+          g.strokeStyle = '#fff'
+          g.stroke()
+          g.lineWidth = 1
+          g.strokeStyle = '#000'
+          g.stroke()
+        }
+        for (const st of gr.stops) {
+          if (st.location <= 0.001 || st.location >= 0.999) continue
+          dot(ax + (bx - ax) * st.location, ay + (by - ay) * st.location, st.color, 5, true)
+        }
+        dot(ax, ay, gr.stops[0].color, 7, false)
+        dot(bx, by, gr.stops[gr.stops.length - 1].color, 7, false)
+        g.restore()
+      } else if (dr && dr.kind === 'gradient') {
         const [ax, ay] = toScreen(dr.x0, dr.y0)
         const [bx, by] = toScreen(dr.x1, dr.y1)
         g.save()
@@ -770,6 +806,12 @@ export default function CanvasView() {
       }
     }
 
+    /** The handle of the active Gradient Fill layer under the mouse, as a hover key ('' for none). */
+    const gradientHit = (dx: number, dy: number): string => {
+      const h = editor.gradientHandleAt(dx, dy, 9 / s.zoom)
+      return h ? `g:${h.kind}` : ''
+    }
+
     const cursorFor = (tool: ToolId): string => {
       if (s.space || (s.drag && s.drag.kind === 'pan')) return s.drag ? 'grabbing' : 'grab'
       const t = editor.transform
@@ -793,6 +835,9 @@ export default function CanvasView() {
         const h = s.drag?.kind === 'crop' ? s.drag.mode : s.hoverHandle
         if (HANDLES[h] && editor.cropRect) return handleCursor(cornerPt(rectCorners(editor.cropRect)), h, false)
         return h === 'in' || h === 'move' ? 'move' : 'crosshair'
+      } else if (tool === 'gradient' && (s.hoverHandle.startsWith('g:') || s.drag?.kind === 'gradient')) {
+        if (s.drag?.kind === 'gradient') return s.hoverHandle === 'g:move' ? 'grabbing' : 'crosshair'
+        return s.hoverHandle === 'g:move' ? 'grab' : 'pointer'
       } else if (tool === 'move' && HANDLES[s.hoverHandle] && !s.drag) {
         const mb = moveBox()
         if (mb) return handleCursor(cornerPt(mb.box.corners), s.hoverHandle, false)
@@ -932,7 +977,7 @@ export default function CanvasView() {
           editor.fillAt(dx, dy)
           break
         case 'gradient':
-          if (editor.beginGradient(dx, dy)) s.drag = { kind: 'gradient', x0: dx, y0: dy, x1: dx, y1: dy }
+          if (editor.beginGradient(dx, dy, editor.gradientHandleAt(dx, dy, 9 / s.zoom))) s.drag = { kind: 'gradient', x0: dx, y0: dy, x1: dx, y1: dy }
           break
         case 'eyedropper':
           editor.eyedrop(dx, dy)
@@ -1061,7 +1106,9 @@ export default function CanvasView() {
               ? moveBoxHit(x, y)
               : editor.tool === 'crop'
                 ? cropHit(x, y)
-                : ''
+                : editor.tool === 'gradient'
+                  ? gradientHit(dx, dy)
+                  : ''
         if (h !== s.hoverHandle) {
           s.hoverHandle = h
           updateCursor()

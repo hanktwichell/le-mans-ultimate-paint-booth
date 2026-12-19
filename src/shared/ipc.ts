@@ -606,6 +606,8 @@ export type MenuCommand =
   | 'rotate-cw'
   | 'rotate-ccw'
   | 'new-fill'
+  | 'new-gradient-fill'
+  | 'edit-gradient'
   | 'group-layer'
   | 'add-mask'
   | 'delete-mask'

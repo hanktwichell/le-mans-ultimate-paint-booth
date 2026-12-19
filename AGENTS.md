@@ -69,6 +69,15 @@ is built like Photoshop, with a live 3D view of the car next to the 2D file bein
   any resize (Free Transform, the size field, the mouse wheel on the car) go to every copy as one undo step; each copy
   keeps its own place, angle, flip and wrap, and grows by the same share. Locked copies are left alone. Unlink in the
   Layers panel or Layer > Logo > Unlink This Copy. Team Set cars share the design, so they get the change too.
+- Has Gradient Fill layers that stay editable (`FillLayer.gradient`, `doc/gradientFill.ts`, `ui/GradientEditor.tsx`): any
+  number of color stops, each with its own opacity, in linear, radial, reflected or angle style, drawn from the stops
+  and a line in document pixels every time. The Gradient tool makes one per drag (its "Editable gradient layer" option,
+  on by default; off paints pixels as before), masked to the selection. With the tool on such a layer its ends, its
+  stops and the line itself can be dragged on the canvas; dragging elsewhere draws the line again. The Gradient Editor
+  (the tool's gradient preview, a double-click on the layer thumbnail, the Layers panel, Layer > Edit Gradient) changes
+  stops, colors, opacity, style, angle and length with a live 2D and 3D preview, as one undo step. Saved as Photoshop's
+  own Gradient Fill layer (angle, scale, offset) and exactly in the XMP by layer id; Photoshop's gradient fills open
+  as editable ones. Livery Colors swaps stop colors. Move Livery carries them as paint. Same for LMU, iRacing and ACC.
 - Sets text on an arc (bent up or down, up to a full circle), still editable as text.
 - Has a Number tool for race numbers: bundled fonts, outlines, slant, shadow, and the roster's number per car.
 - Has Race Numbers on Car (Layer menu, `editor/raceNumbers.ts`, `ui/RaceNumbersDialog.tsx`): one number placed in one step

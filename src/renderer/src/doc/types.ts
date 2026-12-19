@@ -1,6 +1,7 @@
 import type { BlendMode, LayerEffectsInfo, AdjustmentLayer as PsdAdjustment } from 'ag-psd'
 import type { FinishTexture } from '../iracing/specTexture'
 import type { StripeData } from '../editor/stripes'
+import type { GradientFill } from './gradientFill'
 
 export type { BlendMode }
 
@@ -210,7 +211,10 @@ export interface GroupLayer extends LayerBase {
 
 export interface FillLayer extends LayerBase {
   kind: 'fill'
+  /** The solid color; on a gradient fill, the first stop's color (for tools that read one color). */
   color: { r: number; g: number; b: number }
+  /** A Gradient Fill layer: drawn from these stops and this line, editable again at any time. */
+  gradient?: GradientFill
 }
 
 export interface AdjustmentLayer extends LayerBase {
