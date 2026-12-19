@@ -28,6 +28,7 @@ import { LogoLibraryDialog } from './LogoLibraryDialog'
 import { RaceNumbersDialog } from './RaceNumbersDialog'
 import { SeamCheckDialog } from './SeamCheckDialog'
 import { TeamSetDialog } from './TeamSetDialog'
+import { SpotterGuideDialog } from './SpotterGuideDialog'
 import { BRAND_CATEGORIES, BRAND_SERIES, SERIES_LABEL, SOURCE_LABEL, brandSources, colorTitle, findBrands } from '../editor/brandColors'
 
 // Dialogs for the template library, iRacing export, filters, selection changes, pattern
@@ -1935,6 +1936,8 @@ export function ExtraDialogs() {
       return <PanelLinesDialog />
     case 'approval-sheet':
       return <ApprovalSheetDialog />
+    case 'spotter-guide':
+      return <SpotterGuideDialog />
     case 'share-package':
       return <SharePackageDialog />
     case 'photo-mode':

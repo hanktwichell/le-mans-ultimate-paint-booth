@@ -61,6 +61,7 @@ const api = {
     ipcRenderer.invoke('dialog:open', kind, defaultPath),
   pickPath: (kind: string, defaultPath?: string): Promise<string | null> =>
     ipcRenderer.invoke('dialog:pickPath', kind, defaultPath),
+  pickPaths: (kind: string, defaultPath?: string): Promise<string[]> => ipcRenderer.invoke('dialog:pickPaths', kind, defaultPath),
   pickFolder: (title: string, defaultPath?: string): Promise<string | null> =>
     ipcRenderer.invoke('dialog:pickFolder', title, defaultPath),
   saveDialog: (defaultName: string, filters: FileFilter[], defaultDir?: string): Promise<string | null> =>

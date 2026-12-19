@@ -207,6 +207,12 @@ The two cars are lined up, turned and stretched over each other, whatever axis, 
 
 **File > Export Approval Sheet** renders the car from the sides you pick, adds the flat livery, and puts a header on top with the title, car, version, date, designer and a line of notes. It saves one PNG (3840 x 2160 or 1920 x 1080) to send for sign-off. The version is the newest saved version's name, or goes up by one each time (v3, then v4), and the designer and views are remembered.
 
+## Spotter guide
+
+**File > Spotter Guide** puts every car of a team or a league on one sheet: each car from the side and from above, its number on a band in its class color, the team, the car, and the drivers with their flags, sorted by class and then by number, with a class legend at the top. Spotters, commentators and drivers use these to learn a grid.
+
+The cars of the open file's Team Set (each driver or lineup, with its own fields and accent color) come in by themselves. **Add Livery Files** and **Add Folder (League Pack)** bring in the rest of the grid: PSD, TGA or PNG liveries for LMU, iRacing paints, and ACC livery folders (decals.png). Each file is painted on its own car: LMU stock liveries and templates find their car (and stock liveries their team and number), ACC liveries use the model imported for that car, and any car can be picked from the list. Class colors come from presets for WEC / Le Mans, IMSA, ACC (Pro, Silver, Pro-Am, Am) or league splits, and every class, color, number, team and driver can be changed. It saves PNG pages for print (A4 or Letter at 300 dpi) or screens (3840 x 2160, 1920 x 1080), light or dark, with 4 to 24 cars a page. The 3D view needs to be open.
+
 ## Photo Mode
 
 **View > Photo Mode** (Ctrl+Alt+P, Cmd+Option+P on a Mac), or **Photo Mode** on the 3D view's bar, takes pictures of the car to share. It works the same for LMU, iRacing and ACC files, with any car model loaded in the 3D view.
