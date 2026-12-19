@@ -1,3 +1,4 @@
+import { gradientKey } from '../doc/gradientFill'
 import type { Game, LiveryDocument } from '../doc/document'
 import { createCanvas, ctx2d, layerRev } from '../doc/document'
 import type { GroupLayer, Layer } from '../doc/types'
@@ -103,7 +104,7 @@ function leafHashes(l: Layer): { h: string; m?: string } {
   const rev = layerRev(l)
   const canvas = l.kind === 'pixel' ? l.canvas : null
   // Settings that change without a pixel edit (fill color, adjustment, mask placement).
-  const key = `${l.kind === 'fill' ? `${l.color.r},${l.color.g},${l.color.b}` : l.kind === 'adjustment' ? JSON.stringify(l.adjustment) : ''}|${l.effects ? JSON.stringify(l.effects) : ''}|${l.mask ? `${l.mask.x},${l.mask.y},${l.mask.defaultColor},${l.mask.disabled ? 1 : 0}` : ''}`
+  const key = `${l.kind === 'fill' ? `${l.color.r},${l.color.g},${l.color.b}${l.gradient ? '|' + gradientKey(l.gradient) : ''}` : l.kind === 'adjustment' ? JSON.stringify(l.adjustment) : ''}|${l.effects ? JSON.stringify(l.effects) : ''}|${l.mask ? `${l.mask.x},${l.mask.y},${l.mask.defaultColor},${l.mask.disabled ? 1 : 0}` : ''}`
   const hit = hashCache.get(l)
   if (hit && hit.rev === rev && hit.canvas === canvas && hit.mask === l.mask?.canvas && hit.key === key) return { h: hit.h, m: hit.m }
   let m: string | undefined
@@ -118,7 +119,7 @@ function leafHashes(l: Layer): { h: string; m?: string } {
       h = pixelsHash(l.canvas, hashString(h, `${l.canvas.width},${l.canvas.height}`), MARK_MAX)
       break
     case 'fill':
-      h = hashString(h, `${l.color.r},${l.color.g},${l.color.b}`)
+      h = hashString(h, `${l.color.r},${l.color.g},${l.color.b}${l.gradient ? '|' + gradientKey(l.gradient) : ''}`)
       break
     case 'adjustment':
       h = hashString(h, JSON.stringify(l.adjustment))

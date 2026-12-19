@@ -6,6 +6,8 @@ import type { WorkerLayerPixels } from './psdWorker'
 import PsdWorker from './psdWorker?worker'
 import { placedSource } from './sourceFile'
 import { readAppXmp } from './decalXmp'
+import { mergeStops } from '../doc/effectsMath'
+import { cleanGradient, fromPsdPlacement, hexToRgb } from '../doc/gradientFill'
 import { renderText } from '../editor/text'
 import { loadFonts } from '../editor/fonts'
 import { rasterSource } from '../editor/layerSource'
@@ -201,6 +203,13 @@ export async function importPsd(bytes: Uint8Array, name: string): Promise<Livery
       // Solid color fill layer.
       return { ...base, mask, kind: 'fill', color: colorToRgb(vf.color) }
     }
+    if (vf && vf.type === 'solid' && vf.colorStops?.length) {
+      // Gradient fill layer: drawn from its stops, editable (the app's exact line is read from the XMP below).
+      const stops = mergeStops(vf.colorStops, vf.opacityStops, (c) => colorToRgb(c as Parameters<typeof colorToRgb>[0]))
+      const gradient = fromPsdPlacement(vf, stops, psd.width, psd.height)
+      const [r, g, b] = hexToRgb(gradient.stops[0].color)
+      return { ...base, mask, kind: 'fill', color: { r, g, b }, gradient }
+    }
     if (pixels?.uniform) {
       extra.__wasPixelLayer = true
       return { ...base, mask, kind: 'fill', color: pixels.uniform }
@@ -242,6 +251,8 @@ export async function importPsd(bytes: Uint8Array, name: string): Promise<Livery
       if (tex) layer.finishTexture = tex
       if (x?.ghost === true) layer.ghost = true
     }
+    const gr = typeof id === 'number' && layer.kind === 'fill' && layer.gradient ? cleanGradient(app.gradients?.[id]) : null
+    if (gr && layer.kind === 'fill') layer.gradient = gr
     const st = typeof id === 'number' ? app.stripes?.[id] : undefined
     if (st && layer.kind === 'pixel' && typeof st.layout === 'string') layer.stripes = st
     const tp = typeof id === 'number' ? app.teamPlacements?.[id] : undefined

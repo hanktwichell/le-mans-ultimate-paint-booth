@@ -207,6 +207,8 @@ function buildMenu(): void {
       submenu: [
         item('New Layer', 'new-layer', 'CmdOrCtrl+Shift+N'),
         item('New Fill Layer (Foreground Color)', 'new-fill'),
+        item('New Gradient Fill Layer...', 'new-gradient-fill'),
+        item('Edit Gradient...', 'edit-gradient'),
         item('New Group', 'new-group'),
         item('Group Layer', 'group-layer', 'CmdOrCtrl+G'),
         item('Duplicate Layer / Layer Via Copy', 'duplicate-layer', 'CmdOrCtrl+J'),

@@ -1,3 +1,4 @@
+import { gradientKey } from '../doc/gradientFill'
 import { createCanvas, ctx2d, type LiveryDocument } from '../doc/document'
 import { PixelKind, type Transfer } from './uvTransfer'
 import type { GroupLayer, Layer } from '../doc/types'
@@ -86,7 +87,7 @@ function layerMeta(l: Layer): string {
     case 'group':
       return `${head}[${l.children.map(layerMeta).join(';')}]`
     case 'fill':
-      return `${head}|${l.color.r},${l.color.g},${l.color.b}`
+      return `${head}|${l.color.r},${l.color.g},${l.color.b}${l.gradient ? '|' + gradientKey(l.gradient) : ''}`
     case 'adjustment':
       return `${head}|${JSON.stringify(l.adjustment)}`
   }

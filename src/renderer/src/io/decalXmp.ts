@@ -51,6 +51,8 @@ export interface AppXmp {
   swatches?: SwatchGroup[]
   /** Stripes and two-tone layouts by layer id, so they can be edited again. */
   stripes?: Record<string, StripeData>
+  /** Gradient Fill layers' stops, style and line by layer id, exactly as edited. */
+  gradients?: Record<string, unknown>
   /** ACC: the material for decals.json or sponsors.json. */
   accMaterial?: AccMaterial
   /** The stock livery the file was started from (its id in the stock livery list). */
@@ -93,6 +95,7 @@ export function writeAppXmp(xmp: string | undefined, data: AppXmp): string | und
   if (data.zones && data.zones.length) parts.push(`<lmupb:zones>${encode(JSON.stringify(data.zones))}</lmupb:zones>`)
   if (data.swatches && data.swatches.length) parts.push(`<lmupb:swatches>${encode(JSON.stringify(data.swatches))}</lmupb:swatches>`)
   if (data.stripes && Object.keys(data.stripes).length) parts.push(`<lmupb:stripes>${encode(JSON.stringify(data.stripes))}</lmupb:stripes>`)
+  if (data.gradients && Object.keys(data.gradients).length) parts.push(`<lmupb:gradients>${encode(JSON.stringify(data.gradients))}</lmupb:gradients>`)
   if (data.accMaterial) parts.push(`<lmupb:accmaterial>${encode(JSON.stringify(data.accMaterial))}</lmupb:accmaterial>`)
   if (data.stockLivery) parts.push(`<lmupb:stocklivery>${encode(JSON.stringify(data.stockLivery))}</lmupb:stocklivery>`)
   if (data.templateInfo) parts.push(`<lmupb:templateinfo>${encode(JSON.stringify(data.templateInfo))}</lmupb:templateinfo>`)
@@ -130,6 +133,7 @@ export function readAppXmp(xmp: string | undefined): AppXmp {
     swatches: readField<SwatchGroup[]>(xmp, 'swatches'),
     accMaterial: readField<AccMaterial>(xmp, 'accmaterial'),
     stockLivery: readField<{ id: string }>(xmp, 'stocklivery'),
-    stripes: readField<Record<string, StripeData>>(xmp, 'stripes')
+    stripes: readField<Record<string, StripeData>>(xmp, 'stripes'),
+    gradients: readField<Record<string, unknown>>(xmp, 'gradients')
   }
 }
