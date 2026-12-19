@@ -3197,3 +3197,45 @@ input.team-cell-color {
   margin-top: 3px;
   color: var(--text2);
 }
+
+/* Spotter Guide's car list */
+.spotter-cars {
+  max-height: 330px;
+  overflow-y: auto;
+  margin: 8px 0;
+  border: 1px solid var(--border, #3a3d44);
+  border-radius: 6px;
+  padding: 4px;
+}
+.spotter-car {
+  display: grid;
+  grid-template-columns: 52px 96px 34px 1fr 1.5fr 1.2fr 26px;
+  gap: 6px;
+  align-items: center;
+  padding: 3px 2px;
+}
+.spotter-car.head {
+  font-size: 11px;
+  opacity: 0.7;
+  padding-bottom: 0;
+}
+.spotter-car input[type='text'],
+.spotter-car select {
+  width: 100%;
+  min-width: 0;
+}
+.spotter-car input[type='color'] {
+  width: 30px;
+  height: 24px;
+  padding: 0;
+}
+.spotter-from {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.spotter-from .small {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}

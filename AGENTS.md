@@ -87,6 +87,17 @@ is built like Photoshop, with a live 3D view of the car next to the 2D file bein
   `Editor.placeTeamText`). File names add the lineup's (or driver's) name. Flags are drawn by plain
   type from flag markers (`editor/flags.ts`, flag-icons SVGs). Exports each driver or car for LMU, iRacing, ACC
   (`<name>/decals.png`) or PNG, with a .zip per car and a per-car accent color through a Livery Colors session.
+- Has a Spotter Guide (File menu, `ui/SpotterGuideDialog.tsx`, `editor/spotterGuide.ts` pure and unit tested,
+  `editor/spotterSheet.ts` drawing, `Editor.exportSpotterGuide`): every car of a team or league on PNG pages (A4 or
+  Letter at 300 dpi, or 4K/HD), each with its number on a band in its class color, the car from the side and from
+  above (the top render turned a quarter so the nose points the way the side view has it), team, car, and drivers with
+  flags, sorted by class then number, with a class legend. Cars come from the open file's Team Set drivers or lineups
+  (each shown with its fields and accent, as Team Set exports do) and from other livery files or a league folder
+  (PSD, TGA, PNG, ACC `<livery>/decals.png`). A file's car is its linked model, its stock livery's (whose description
+  also gives team and number), its template's, the game's car folder it sits in (`Porsche_963_2023/...`), or for ACC
+  the imported model; else the user picks one. Other cars are rendered by swapping the model in the 3D view for a
+  moment (`withSpotterModel`) and painting their livery on it (`paintedRenders`); the open file's car, paint and camera
+  go back after. Class colors are presets per series (WEC, IMSA, ACC cup categories, league splits), all editable.
 - Has zones on the template (number, sponsor, keep clear) with a series' number height and contrast rules, checked before export and kept per template.
 - Has Livery Colors (Image menu, Ctrl+Alt+K, `editor/liveryColors.ts`): lists the colors of every shown, unlocked
   design layer (paint pixels, logos, SVGs, text and fills, never the region or spec map) and swaps any of them for

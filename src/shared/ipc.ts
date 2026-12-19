@@ -76,6 +76,8 @@ export interface AppSettings {
   approvalSheet?: ApprovalSheetSettings
   /** The share package's last settings. */
   sharePackage?: SharePackageSettings
+  /** The spotter guide's last settings. */
+  spotterGuide?: SpotterGuideSettings
   /** Photo Mode's last settings (scene, camera, depth of field, size, contact sheet). */
   photoMode?: PhotoSettings
   /** Photo Mode's Video tab (turntable and build timelapse). */
@@ -311,6 +313,15 @@ export interface ApprovalSheetSettings {
   views: string[]
   texture: boolean
   height: 1080 | 2160
+}
+
+export interface SpotterGuideSettings {
+  title: string
+  classSet: string
+  paper: string
+  perPage: number
+  theme: 'light' | 'dark'
+  views: string[]
 }
 
 export interface PhotoSettings {
@@ -588,6 +599,7 @@ export type MenuCommand =
   | 'photo-mode'
   | 'showcase-video'
   | 'approval-sheet'
+  | 'spotter-guide'
   | 'share-package'
   | 'roster'
   | 'save-version'

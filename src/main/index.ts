@@ -90,6 +90,7 @@ function buildMenu(): void {
         item('Export Image (PNG, JPG, WebP, TGA)...', 'export-image', 'CmdOrCtrl+Alt+Shift+E'),
         item('Export Region Map...', 'export-region'),
         item('Export Approval Sheet...', 'approval-sheet'),
+        item('Spotter Guide...', 'spotter-guide'),
         item('Export Share Package (.zip)...', 'share-package'),
         item('Team Set...', 'roster'),
         { type: 'separator' },
@@ -693,6 +694,16 @@ function registerIpc(): void {
     })
     if (res.canceled || res.filePaths.length === 0) return null
     return res.filePaths[0]
+  })
+
+  ipcMain.handle('dialog:pickPaths', async (_e, kind: string, defaultPath?: string) => {
+    if (!mainWindow) return []
+    const res = await dialog.showOpenDialog(mainWindow, {
+      properties: ['openFile', 'multiSelections'],
+      filters: filtersFor(kind),
+      defaultPath: defaultPath && existsSync(defaultPath) ? defaultPath : undefined
+    })
+    return res.canceled ? [] : res.filePaths
   })
 
   ipcMain.handle('dialog:pickFolder', async (_e, title: string, defaultPath?: string) => {

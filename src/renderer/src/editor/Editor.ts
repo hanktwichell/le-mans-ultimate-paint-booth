@@ -68,6 +68,9 @@ import { createGifWriter, createMp4Writer, type VideoWriter } from '../io/videoW
 import { cleanPhotoSettings, composeContactSheet, contactLayout, isLightLook, lensFov, photoAngle, photoScene, photoSize, sceneLook, type ContactCaption } from '../three/photo'
 import { liveryMeshesOf, type Viewer, type PartInfo, type CameraView, type PhotoShot } from '../three/Viewer'
 import { loadModel } from '../three/modelLoader'
+import { DEFAULT_CLASS_COLOR, PAPERS, classSet, guessClass, guideLayout, isLiveryFile, numberFromName, pageFileName, pages, sortCars, stockTeamNumber, type SpotterCar, type SpotterGame, type SpotterPaper } from './spotterGuide'
+import { THEMES, drawGuidePage, trimRender, turnClockwise, type SpotterTheme } from './spotterSheet'
+import { ACC_CARS } from '../../../shared/accCars'
 import { carById, carForModel, carLabel, carsForTemplate, templatesForPrint, wirePrint } from '../three/carMatch'
 import { CATALOG_CARS, type CatalogCar } from '../three/carCatalog'
 import { orderStockModels } from '../three/stockModelPick'
@@ -117,6 +120,17 @@ export type ToolId =
 export type Layout = '2d' | 'split' | '3d'
 /** A saved version by number, or the open file. */
 export type VersionRef = number | 'now'
+export interface SpotterExport {
+  title: string
+  subtitle: string
+  cars: SpotterCar[]
+  classSet: string
+  paper: SpotterPaper
+  perPage: number
+  theme: SpotterTheme
+  views: CameraView[]
+}
+
 export interface VersionImages {
   livery: HTMLCanvasElement
   region: HTMLCanvasElement | null
@@ -159,6 +173,7 @@ export type DialogId =
   | 'image-size'
   | 'canvas-size'
   | 'approval-sheet'
+  | 'spotter-guide'
   | 'share-package'
   | 'photo-mode'
   | 'roster'
@@ -6205,6 +6220,340 @@ export class Editor {
     return ok
   }
 
+  // ---------------------------------------------------------------- spotter guide
+
+  /** The open design's cars for the spotter guide: one per Team Set driver or lineup, else the design. */
+  async spotterDesignCars(setId: string): Promise<SpotterCar[]> {
+    const doc = this.doc
+    if (!doc) return []
+    const game: SpotterGame = doc.game === 'lmu' || doc.game === 'iracing' || doc.game === 'acc' ? doc.game : 'other'
+    const carName = this.shareCarName()
+    const catalog = this.model?.path ? carForModel(this.model.path) : null
+    const accCls = game === 'acc' ? await this.accClassOfDoc() : ''
+    const cls = guessClass([doc.templateName ?? '', doc.name, this.model?.name ?? '', catalog?.template ?? '', accCls], setId) ?? (setId === 'acc' ? classSet('acc').classes[0] : null)
+    const hints = [doc.templateName ?? '', doc.name, this.model?.name ?? '', catalog?.template ?? '', accCls]
+    const base = { team: doc.team?.name ?? '', car: catalog ? carLabel(catalog) : carName, cls: cls?.name ?? '', color: cls?.color ?? DEFAULT_CLASS_COLOR, game, model: null, hints }
+    const t = doc.team
+    if (t && teamProfiles(t).length) {
+      await this.loadTeamImages()
+      const byId = new Map(t.drivers.map((d) => [d.id, d]))
+      if (t.mode === 'lineups')
+        return t.lineups.map((l) => ({ ...base, id: `design:${l.id}`, number: l.number.replace(/^#/, ''), drivers: l.drivers.map((id) => byId.get(id)).filter((d): d is NonNullable<typeof d> => !!d).map((d) => ({ name: d.name, flag: d.flag })), source: { kind: 'design' as const, profile: l.id } }))
+      return t.drivers.map((d) => ({ ...base, id: `design:${d.id}`, number: d.number.replace(/^#/, ''), drivers: [{ name: d.name, flag: d.flag }], source: { kind: 'design' as const, profile: d.id } }))
+    }
+    return [{ ...base, id: 'design', number: numberFromName(doc.path ?? doc.name), drivers: [], source: { kind: 'design', profile: null } }]
+  }
+
+  private async accClassOfDoc(): Promise<string> {
+    const mt = await this.accCarOfDoc()
+    return mt === null ? '' : (ACC_CARS.find((c) => c.modelType === mt)?.cls ?? '')
+  }
+
+  /** The models the guide can render a car on: the loaded one, the bundled cars, the user's. */
+  spotterModelChoices(): { path: string; label: string }[] {
+    const out = this.modelChoices()
+    const m = this.model
+    if (m?.path && !out.some((c) => c.path === m.path)) out.unshift({ path: m.path, label: m.name.replace(/\.[^.]+$/, '') })
+    return out
+  }
+
+  /** Every livery in a folder (a league's pack): livery files in it, and ACC livery folders holding decals.png. */
+  async spotterPackFiles(folder: string): Promise<string[]> {
+    const files = (await window.api.listFiles(folder, ['psd', 'psb', 'tga', 'png', 'jpg', 'jpeg'])).filter((f) => isLiveryFile(f.name)).map((f) => f.path)
+    for (const d of await window.api.listDirs(folder)) {
+      const sub = await window.api.listFiles(joinPath(folder, d), ['png', 'jpg'])
+      const decals = sub.find((f) => /^decals\.(png|jpg)$/i.test(f.name))
+      if (decals) files.push(decals.path)
+      else files.push(...sub.filter((f) => isLiveryFile(f.name) && !/^(sponsors|decals)/i.test(f.name)).map((f) => f.path))
+      // LMU and iRacing packs hold TGAs, also in subfolders.
+      files.push(...(await window.api.listFiles(joinPath(folder, d), ['psd', 'tga'])).filter((f) => isLiveryFile(f.name)).map((f) => f.path))
+    }
+    return files
+  }
+
+  /** Livery files as guide cars, each with its car found where it can be. */
+  async spotterFileCars(files: string[], setId: string): Promise<SpotterCar[]> {
+    const out: SpotterCar[] = []
+    await this.run('Reading the liveries...', async () => {
+      const acc = await window.api.accLibrary().catch(() => [] as AccLibraryCar[])
+      for (const path of files) {
+        try {
+          const f = await window.api.readFile(path)
+          const doc = await openDocument(path, f.data)
+          const isDecals = /^decals$/i.test(baseName(path))
+          const name = isDecals ? baseName(dirName(path)) : baseName(path)
+          const game: SpotterGame = isDecals ? 'acc' : doc.game === 'lmu' || doc.game === 'iracing' || doc.game === 'acc' ? doc.game : 'other'
+          const model = await this.spotterModelFor(doc, path, game, acc)
+          const catalog = model ? carForModel(model) : null
+          const accCar = game === 'acc' ? acc.find((c) => c.model && c.model === model) : undefined
+          const hints = [doc.templateName ?? '', name, model ? baseName(model) : '', catalog?.template ?? '', accCar?.cls ?? '']
+          const cls = guessClass(hints, setId) ?? (setId === 'acc' ? classSet('acc').classes[0] : null)
+          // A stock livery names its team and number ("Porsche Penske Motorsport 2025 #6:WEC").
+          const stock = game === 'lmu' ? ((await this.stockLiveryFor(doc, path)) ?? (await this.stockLiveryFor(doc, path, true))) : null
+          const said = stock ? stockTeamNumber(stock.descriptions[0] ?? '') : null
+          // A file with a Team Set: its first driver or lineup.
+          const t = doc.team
+          const first = t ? (t.mode === 'lineups' ? t.lineups[0] : null) : null
+          const drivers = t ? (first ? first.drivers.map((id) => t.drivers.find((d) => d.id === id)).filter((d): d is NonNullable<typeof d> => !!d) : t.drivers.slice(0, 1)) : []
+          if (t) await setCustomFlags(t.flagImages)
+          await loadFlags(drivers.map((d) => d.flag))
+          out.push({
+            id: `file:${path}`,
+            number: (first?.number ?? drivers[0]?.number ?? '').replace(/^#/, '') || said?.number || numberFromName(name),
+            team: t?.name || said?.team || '',
+            car: catalog ? carLabel(catalog) : accCar ? `${accCar.name} ${accCar.year}` : '',
+            drivers: drivers.map((d) => ({ name: d.name, flag: d.flag })),
+            cls: cls?.name ?? '',
+            color: cls?.color ?? DEFAULT_CLASS_COLOR,
+            game,
+            source: { kind: 'file', path },
+            model,
+            hints
+          })
+        } catch (err) {
+          this.toast(`Could not read ${baseName(path)}: ${(err as Error).message}`, 'error', 6000)
+        }
+      }
+    })
+    return out
+  }
+
+  /** The model a livery file goes on: its linked model, its stock livery's, its template's car, or for ACC the imported model. */
+  private async spotterModelFor(doc: LiveryDocument, path: string, game: SpotterGame, acc: AccLibraryCar[]): Promise<string | null> {
+    const exists = async (p: string | null | undefined): Promise<string | null> => (p && (await window.api.exists(p)) ? p : null)
+    const key = templateKey(doc.name)
+    const prof = Object.values(this.app?.carProfiles ?? {}).find((pr) => pr.templates.some((t) => templateKey(t) === key))
+    const linked = await exists(prof?.modelPath)
+    if (linked) return linked
+    if (game === 'acc') {
+      const k = templateKey(doc.templateName ?? doc.name)
+      const car = acc.find((c) => c.template && templateKey(c.template.name) === k) ?? acc.find((c) => path.startsWith(c.folder))
+      return exists(car?.model)
+    }
+    if (game !== 'lmu') return null
+    const known = this.app?.carModels ?? {}
+    const pick = async (ids: string[]): Promise<string | null> => {
+      for (const id of ids) {
+        const own = await exists(known[id])
+        if (own) return own
+        const fc = this.fleet.find((car) => carForModel(car.path)?.id === id)
+        if (fc) return fc.path
+      }
+      return null
+    }
+    const stock = await this.stockLiveryFor(doc, path, true)
+    if (stock) {
+      const { order } = orderStockModels(stock, CATALOG_CARS)
+      const hit = await pick(order.map((m) => carForModel(m)?.id).filter((x): x is string => !!x))
+      if (hit) return hit
+    }
+    const byTemplate = await pick((await this.carsForDocument(doc, path)).map((c) => c.id))
+    if (byTemplate) return byTemplate
+    // A pack sorted into the game's car folders ("Porsche_963_2023/6_25_penske_wec.psd"): that
+    // car, the season in the file name ("_25_") if there is one, else the newest.
+    const folder = path.split(/[\\/]/).slice(-2, -1)[0] ?? ''
+    const cars = CATALOG_CARS.filter((c) => folder && c.file.toLowerCase().startsWith(folder.toLowerCase() + '__'))
+    if (!cars.length) return null
+    const y = Number(/(?:^|[^0-9])(?:20)?(2[3-9])(?![0-9])/.exec(baseName(path).replace(/^\d{1,3}_/, ''))?.[1] ?? 0)
+    const cost = (c: CatalogCar): number => (y ? Math.abs(c.year - 2000 - y) * 2 + (c.year - 2000 > y ? 1 : 0) : -c.year) + (c.elms ? 0.5 : 0)
+    return pick([...cars].sort((a, b) => cost(a) - cost(b)).map((c) => c.id))
+  }
+
+  /**
+   * Renders the guide's cars and saves the pages as PNG files. Design cars are shown one driver
+   * or lineup at a time (with their accent color); other files are painted onto their own model,
+   * and the open file's car and paint go back after.
+   */
+  async exportSpotterGuide(o: SpotterExport, to?: string): Promise<string[] | null> {
+    const doc = this.doc
+    const v = this.viewer
+    if (!doc) return null
+    if (!v || !v.modelObject) {
+      this.toast('Open the 3D view (2D + 3D or 3D) to render the cars.', 'error', 6000)
+      return null
+    }
+    const cars = sortCars(o.cars, o.classSet)
+    if (!cars.length) {
+      this.toast('Add at least one car.', 'error', 5000)
+      return null
+    }
+    const paper = PAPERS.find((p) => p.id === o.paper) ?? PAPERS[0]
+    const views: CameraView[] = o.views.length ? o.views : ['left', 'top']
+    const sheet = { title: o.title, subtitle: o.subtitle, date: today(), width: paper.width, height: paper.height, perPage: o.perPage, theme: o.theme, views: views.length }
+    await loadFlags(cars.flatMap((c) => c.drivers.map((d) => d.flag)))
+    const split = pages(cars, o.perPage)
+    const first = pageFileName(o.title || 'Spotter guide', 0, split.length)
+    const path = to ?? (await window.api.saveDialog(first, [{ name: 'PNG', extensions: ['png'] }], this.app?.exportFolder ?? undefined))
+    if (!path) return null
+    const folder = dirName(path)
+    const stem = baseName(path).replace(/_1_of_\d+$/, '')
+    const L = guideLayout(paper.width, paper.height, o.perPage, views.length)
+    // Rendered bigger than the slot, then trimmed to the car, so each car fills its slot.
+    const rw = Math.min(1600, Math.round(L.viewW * 1.6))
+    const rh = Math.round(rw / 2.2)
+    const bg = THEMES[o.theme].render
+    const written: string[] = []
+    const renders = new Map<string, HTMLCanvasElement[]>()
+    const r = doc.team ? teamRoster(doc.team, this.lmuDefaultName()) : null
+    const profiles = this.teamProfiles()
+    const shownProfile = this.teamView?.id ?? null
+    const dirty = doc.dirty
+    const cam = v.cameraState()
+    let ownColors = false
+    let done = false
+    const shoot = (): HTMLCanvasElement[] => {
+      this.flush3D()
+      return views.map((view) => {
+        if (view !== 'top') return trimRender(v.renderViews([view], rw, rh)[0], bg)
+        // From above the nose points up the picture; a quarter turn puts it the way the side view has it.
+        return trimRender(turnClockwise(v.renderViews(['top'], rh, rw)[0]), bg)
+      })
+    }
+    await this.run(`Rendering ${cars.length} car${cars.length === 1 ? '' : 's'}...`, async () => {
+      this.commitTransform()
+      this.compositeNow()
+      v.setBackground(bg)
+      try {
+        // The open design's cars first, while its car is loaded.
+        const mine = cars.filter((c) => c.source.kind === 'design' && (!c.model || c.model === this.model?.path))
+        if (mine.length) {
+          if (r) await this.loadTeamImages()
+          ownColors = !!r?.accent && !this.liveryColors && !!this.beginLiveryColors()
+          this.leaveTeamProfile()
+          for (const c of mine) {
+            this.busy = `Rendering car ${renders.size + 1} of ${cars.length}...`
+            this.emit()
+            await yieldUi()
+            const pid = c.source.kind === 'design' ? c.source.profile : null
+            const i = pid ? profiles.findIndex((p) => p.id === pid) : -1
+            if (this.liveryColors && r) await this.previewLiveryColors(this.accentTargets(r, i >= 0 ? i : null), ACCENT_TOLERANCE)
+            const entered = pid ? this.enterTeamProfile(pid) : false
+            try {
+              this.compositeNow()
+              renders.set(c.id, shoot())
+            } finally {
+              if (entered) this.leaveTeamProfile()
+            }
+          }
+          if (this.liveryColors) await this.previewLiveryColors({}, ACCENT_TOLERANCE)
+          this.compositeNow()
+        }
+        // Then the other files, grouped by model so each model loads once.
+        const others = cars.filter((c) => !renders.has(c.id))
+        const byModel = new Map<string, SpotterCar[]>()
+        for (const c of others) {
+          const k = c.model && c.model !== this.model?.path ? c.model : ''
+          byModel.set(k, [...(byModel.get(k) ?? []), c])
+        }
+        for (const [model, list] of byModel) {
+          await this.withSpotterModel(model || null, async () => {
+            for (const c of list) {
+              this.busy = `Rendering car ${renders.size + 1} of ${cars.length}...`
+              this.emit()
+              await yieldUi()
+              const img = await this.spotterImages(c)
+              if (!img) continue
+              v.setSpecMode(c.game === 'iracing')
+              try {
+                renders.set(c.id, this.paintedRenders(img, c.game, shoot))
+              } finally {
+                v.setSpecMode(doc.game === 'iracing')
+              }
+            }
+          })
+        }
+        for (const [i, list] of split.entries()) {
+          this.busy = `Drawing page ${i + 1} of ${split.length}...`
+          this.emit()
+          await yieldUi()
+          const page = drawGuidePage(sheet, list, list.map((c) => renders.get(c.id) ?? []), i, split.length, cars)
+          const file = joinPath(folder, split.length > 1 ? `${stem}_${i + 1}_of_${split.length}.png` : `${stem}.png`)
+          await window.api.writeFile(file, await encodeCanvas(page, 'png'))
+          written.push(file)
+        }
+        await this.saveAppSettings({ spotterGuide: { title: o.title, classSet: o.classSet, paper: o.paper, perPage: o.perPage, theme: o.theme, views } })
+        done = true
+      } finally {
+        v.setBackground(this.app?.background3D ?? '#2a2c31')
+        v.setCameraState(cam)
+      }
+    })
+    if (ownColors) this.endLiveryColors(false)
+    if (shownProfile) this.enterTeamProfile(shownProfile)
+    this.compositeNow()
+    doc.dirty = dirty
+    if (!done) return null
+    this.toast(`Saved the spotter guide: ${written.length} page${written.length === 1 ? '' : 's'}, ${cars.length} car${cars.length === 1 ? '' : 's'}.`, 'ok', 7000)
+    return written
+  }
+
+  /** A file car's flat livery and material map. */
+  private async spotterImages(c: SpotterCar): Promise<VersionImages | null> {
+    if (c.source.kind !== 'file') return null
+    const path = c.source.path
+    const f = await window.api.readFile(path)
+    const doc = await openDocument(path, f.data)
+    const livery = createCanvas(doc.width, doc.height)
+    const region = createCanvas(doc.width, doc.height)
+    const comp = new Compositor(doc)
+    comp.renderLivery(livery)
+    const has = comp.renderRegion(region)
+    return { livery, region: has ? region : null }
+  }
+
+  /** Renders with another livery painted on the car, then puts the open file's paint back. */
+  private paintedRenders(img: VersionImages, game: SpotterGame, shoot: () => HTMLCanvasElement[]): HTMLCanvasElement[] {
+    const v = this.viewer!
+    const gl = ctx2d(this.texLivery)
+    gl.imageSmoothingQuality = 'high'
+    gl.clearRect(0, 0, this.texLivery.width, this.texLivery.height)
+    gl.drawImage(img.livery, 0, 0, this.texLivery.width, this.texLivery.height)
+    const gr = ctx2d(this.texRegion)
+    gr.fillStyle = game === 'iracing' && !img.region ? `rgb(${DEFAULT_SPEC.join(',')})` : '#000'
+    gr.fillRect(0, 0, this.texRegion.width, this.texRegion.height)
+    if (img.region) gr.drawImage(img.region, 0, 0, this.texRegion.width, this.texRegion.height)
+    v.updateLivery()
+    v.updateRegion()
+    try {
+      return shoot()
+    } finally {
+      this.pending3D = { livery: true, region: true }
+      this.apply3D()
+    }
+  }
+
+  /** Runs fn with another model in the 3D view (null: the one loaded), then puts the loaded one back. */
+  private async withSpotterModel(path: string | null, fn: () => Promise<void>): Promise<void> {
+    const v = this.viewer
+    const m = this.model
+    if (!v || !path || path === m?.path) return fn()
+    const prof = Object.values(this.app?.carProfiles ?? {}).find((p) => p.modelPath === path)
+    let loaded: Awaited<ReturnType<typeof loadModel>>
+    try {
+      loaded = await loadModel(path)
+    } catch (err) {
+      this.toast(`Could not load ${baseName(path)}: ${(err as Error).message}`, 'error', 6000)
+      return
+    }
+    if (prof?.rotation && prof.rotation.some((x) => x)) loaded.object.rotation.set(...prof.rotation)
+    else if (this.fleet.some((car) => car.path === path)) loaded.object.rotation.set(0, Math.PI / 2, 0)
+    const flipY = prof?.flipV ? !loaded.flipY : loaded.flipY
+    const held = v.releaseModel()
+    try {
+      v.setModel(loaded.object, { flipY, uvChannel: (prof?.uvChannel ?? 0) as 0 | 1, roles: prof?.parts })
+      await fn()
+    } finally {
+      const other = v.releaseModel()
+      other?.object.traverse((o) => {
+        const mesh = o as THREE.Mesh
+        if (mesh.isMesh) mesh.geometry.dispose()
+      })
+      if (held && m) m.parts = v.setModel(held.object, { flipY: m.flipY, uvChannel: m.uvChannel, roles: held.roles })
+      this.surfaceCache = null
+      this.mirrorCache = null
+    }
+  }
+
   // ---------------------------------------------------------------- share package
 
   /** The car's name for the package: the model's, or the template's. */
@@ -11017,6 +11366,7 @@ export class Editor {
       case 'showcase-video':
         return this.openShowcase()
       case 'approval-sheet':
+      case 'spotter-guide':
       case 'share-package':
       case 'roster':
         if (!this.doc) return

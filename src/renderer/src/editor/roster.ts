@@ -278,7 +278,7 @@ const ALPHA3: Record<string, string> = {
   RUS: 'ru', UKR: 'ua', EST: 'ee', LAT: 'lv', LVA: 'lv', LTU: 'lt', SVK: 'sk', SLO: 'si', SVN: 'si', CRO: 'hr', HRV: 'hr',
   SRB: 'rs', ROU: 'ro', BUL: 'bg', BGR: 'bg', GRE: 'gr', GRC: 'gr', CYP: 'cy', LUX: 'lu', AND: 'ad', LIE: 'li', ISL: 'is',
   CHI: 'cl', CHL: 'cl', COL: 'co', VEN: 've', URU: 'uy', URY: 'uy', PER: 'pe', KOR: 'kr', TPE: 'tw', TWN: 'tw', PHI: 'ph',
-  PHL: 'ph', VIE: 'vn', VNM: 'vn', MAR: 'ma', EGY: 'eg', NGA: 'ng', KEN: 'ke', QAT: 'qa', BHR: 'bh', KUW: 'kw', KWT: 'kw'
+  PHL: 'ph', VIE: 'vn', VNM: 'vn', MAR: 'ma', EGY: 'eg', NGA: 'ng', KEN: 'ke', QAT: 'qa', BHR: 'bh', KUW: 'kw', KWT: 'kw', OMA: 'om', OMN: 'om', JOR: 'jo', LBN: 'lb', LIB: 'lb'
 }
 
 const ALIASES: Record<string, string> = {
